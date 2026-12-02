@@ -439,6 +439,27 @@ export async function insertCompraMultiConImpacto(
 
     // 2) Por cada línea: movimiento ENTRADA + stock + costo_promedio (NO precio_venta)
     for (const it of items) {
+      // Presentaciones: si el producto comprado es un pack con producto base, el stock
+      // y el costo se registran en el producto base (cantidad x unidades_por_base).
+      const { rows: presRows } = await client.query<{
+        producto_base_id: string | null;
+        unidades_por_base: string | number | null;
+        base_nombre: string | null;
+        base_sku: string | null;
+      }>(
+        `SELECT p.producto_base_id, p.unidades_por_base, b.nombre AS base_nombre, b.sku AS base_sku
+           FROM ${tP} p LEFT JOIN ${tP} b ON b.id = p.producto_base_id
+          WHERE p.id = $1::uuid AND p.empresa_id = $2::uuid`,
+        [it.producto_id, empresaId]
+      );
+      const factor = Number(presRows[0]?.unidades_por_base ?? 1);
+      const baseId = presRows[0]?.producto_base_id ?? null;
+      const esPresentacion = !!baseId && factor > 0;
+      const stockProductoId = esPresentacion ? (baseId as string) : it.producto_id;
+      const cantStock = esPresentacion ? it.cantidad * factor : it.cantidad;
+      const costoStock = esPresentacion ? it.costo_unitario / factor : it.costo_unitario;
+      const movNombre = esPresentacion ? (presRows[0]?.base_nombre ?? it.producto_nombre) : it.producto_nombre;
+      const movSku = esPresentacion ? (presRows[0]?.base_sku ?? it.sku) : it.sku;
       try {
         const { rows: movRows } = await client.query<{ id: string }>(
           `INSERT INTO ${tM} (
@@ -453,8 +474,8 @@ export async function insertCompraMultiConImpacto(
            FROM ${tP} p WHERE p.id = $2::uuid
            RETURNING id`,
           [
-            empresaId, it.producto_id, it.producto_nombre, it.sku,
-            it.cantidad, it.costo_unitario, numero, d.created_by, d.usuario_nombre,
+            empresaId, stockProductoId, movNombre, movSku,
+            cantStock, costoStock, numero, d.created_by, d.usuario_nombre,
             fechaParam, esHistorico,
           ]
         );
@@ -482,12 +503,12 @@ export async function insertCompraMultiConImpacto(
            FROM ${tP}
           WHERE id = $1::uuid AND empresa_id = $2::uuid
           FOR UPDATE`,
-        [it.producto_id, empresaId]
+        [stockProductoId, empresaId]
       );
       const prevStock = Number(prodRows[0]?.stock_actual ?? 0);
       const prevCosto = Number(prodRows[0]?.costo_promedio ?? 0);
       const { nuevoStock, nuevoCosto } = calcularCostoPromedioPonderado(
-        prevStock, prevCosto, it.cantidad, it.costo_unitario
+        prevStock, prevCosto, cantStock, costoStock
       );
 
       await client.query(
@@ -496,7 +517,7 @@ export async function insertCompraMultiConImpacto(
                 costo_promedio = $2::numeric,
                 updated_at = now()
           WHERE id = $3::uuid AND empresa_id = $4::uuid`,
-        [nuevoStock, nuevoCosto, it.producto_id, empresaId]
+        [nuevoStock, nuevoCosto, stockProductoId, empresaId]
       );
     }
 

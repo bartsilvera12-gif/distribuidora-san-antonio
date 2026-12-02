@@ -65,7 +65,7 @@ export async function GET(request: NextRequest) {
           "precio_venta, precio_minorista, precio_mayorista, costo_promedio, stock_actual, stock_minimo, " +
           "unidad_medida, metodo_valuacion, imagen_path, imagen_url, " +
           "categoria_principal_id, proveedor_principal_id, ubicacion_principal_id, " +
-          "es_vendible, controla_stock, activo"
+          "es_vendible, controla_stock, activo, producto_base_id, unidades_por_base"
       )
       .eq("empresa_id", empresaId)
       .eq("activo", true)
@@ -82,7 +82,30 @@ export async function GET(request: NextRequest) {
     if (error) throw new Error(error.message);
 
     type Row = Record<string, unknown>;
-    const rows = ((data ?? []) as unknown as Row[]).map((r) => ({
+    const rawRows = (data ?? []) as unknown as Row[];
+    // Presentaciones: stock disponible = stock del base / unidades de la presentación.
+    const baseIds = [
+      ...new Set(rawRows.map((r) => r.producto_base_id as string | null).filter((b): b is string => !!b)),
+    ];
+    const baseStock = new Map<string, number>();
+    if (baseIds.length > 0) {
+      const { data: bs } = await supabase
+        .from("productos")
+        .select("id, stock_actual")
+        .eq("empresa_id", empresaId)
+        .in("id", baseIds);
+      for (const b of (bs ?? []) as unknown as Array<{ id: string; stock_actual: number | string }>) {
+        baseStock.set(String(b.id), Number(b.stock_actual ?? 0));
+      }
+    }
+    for (const r of rawRows) {
+      const b = r.producto_base_id as string | null;
+      const f = Number(r.unidades_por_base ?? 1);
+      if (b && f > 0 && baseStock.has(b)) {
+        r.stock_actual = Math.floor((baseStock.get(b) ?? 0) / f + 1e-9);
+      }
+    }
+    const rows = rawRows.map((r) => ({
       id: String(r.id),
       nombre: String(r.nombre ?? ""),
       sku: String(r.sku ?? ""),

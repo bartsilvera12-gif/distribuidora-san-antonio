@@ -16,7 +16,7 @@ const PRODUCTO_COLS =
   "codigo_barras, codigo_interno, codigo_barras_interno, imagen_path, imagen_url, " +
   "categoria_principal_id, ubicacion_principal_id, proveedor_principal_id, " +
   "es_vendible, es_insumo, controla_stock, valorizado, unidad_compra, unidad_receta, " +
-  "factor_compra_receta, tiempo_prep_minutos, descripcion";
+  "factor_compra_receta, tiempo_prep_minutos, descripcion, producto_base_id, unidades_por_base";
 
 function toNumber(v: unknown): unknown {
   return typeof v === "string" ? Number(v) : v;
@@ -62,6 +62,35 @@ export async function GET(request: NextRequest) {
       .order("nombre");
     if (error) throw new Error(error.message);
     const rows = ((data ?? []) as unknown as Record<string, unknown>[]).map(rowToApi);
+
+    // Presentaciones (pack x6, etc.): el stock mostrado es el del producto base
+    // dividido por las unidades de la presentación (packs completos disponibles).
+    const stockBase = new Map<string, number>();
+    for (const r of rows) stockBase.set(String(r.id), Number(r.stock_actual ?? 0));
+    const faltantes = [
+      ...new Set(
+        rows
+          .map((r) => r.producto_base_id as string | null)
+          .filter((b): b is string => !!b && !stockBase.has(b))
+      ),
+    ];
+    if (faltantes.length > 0) {
+      const { data: bs } = await ctx.supabase
+        .from("productos")
+        .select("id, stock_actual")
+        .eq("empresa_id", ctx.auth.empresa_id)
+        .in("id", faltantes);
+      for (const b of (bs ?? []) as unknown as Array<{ id: string; stock_actual: number | string }>) {
+        stockBase.set(String(b.id), Number(b.stock_actual ?? 0));
+      }
+    }
+    for (const r of rows) {
+      const baseId = r.producto_base_id as string | null;
+      const f = Number(r.unidades_por_base ?? 1);
+      if (baseId && f > 0 && stockBase.has(baseId)) {
+        r.stock_actual = Math.floor((stockBase.get(baseId) ?? 0) / f + 1e-9);
+      }
+    }
 
     // Generar signed URLs en batch para los productos que tienen imagen_path.
     // El sistema deja imagen_url en null en BD (ver /imagen POST línea ~128) y
