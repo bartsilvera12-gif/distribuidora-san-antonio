@@ -372,6 +372,13 @@ export default function VentasPage() {
                         >
                           Imprimir
                         </a>
+                        <a
+                          href={`/ventas/${v.id}/devolucion`}
+                          className="ml-2 inline-flex items-center justify-center rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:border-slate-300 hover:bg-slate-50 transition-colors"
+                          title="Registrar devolución de esta venta"
+                        >
+                          Devolución
+                        </a>
                       </td>
                     </tr>
                   );
