@@ -46,6 +46,10 @@ export interface Producto {
   tiempo_prep_minutos?: number;
   /** Descripción detallada (visible en Menú y edición). */
   descripcion?: string | null;
+  /** Presentación: SKU del producto base del que descuenta stock (null = producto normal). */
+  producto_base_sku?: string | null;
+  /** Presentación: unidades del producto base que consume 1 unidad de este producto (ej. 6). */
+  unidades_por_base?: number;
 }
 
 export interface MovimientoInventario {

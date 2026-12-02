@@ -117,7 +117,7 @@ export async function createVentaTransaccionalPg(
   const ids = [...qtyByProduct.keys()];
   const prodQ = await sb
     .from("productos")
-    .select("id, stock_actual, costo_promedio, nombre, sku, controla_stock")
+    .select("id, stock_actual, costo_promedio, nombre, sku, controla_stock, producto_base_id, unidades_por_base")
     .eq("empresa_id", params.empresaId)
     .in("id", ids);
   if (prodQ.error) throw new Error(prodQ.error.message);
@@ -128,6 +128,8 @@ export async function createVentaTransaccionalPg(
     nombre: string;
     sku: string;
     controla_stock: boolean | null;
+    producto_base_id: string | null;
+    unidades_por_base: number | string | null;
   }>;
 
   if (prodRows.length !== ids.length) {
@@ -150,13 +152,52 @@ export async function createVentaTransaccionalPg(
     });
   }
 
+  // Presentaciones: un producto con producto_base_id descuenta stock del producto base
+  // (cantidad vendida x unidades_por_base). Sin base, descuenta de sí mismo (factor 1).
+  const destino = new Map<string, { id: string; factor: number }>();
+  const baseIds = new Set<string>();
+  for (const r of prodRows) {
+    const f = Number(r.unidades_por_base ?? 1);
+    if (r.producto_base_id && f > 0) {
+      destino.set(r.id, { id: r.producto_base_id, factor: f });
+      if (!stockMap.has(r.producto_base_id)) baseIds.add(r.producto_base_id);
+    } else {
+      destino.set(r.id, { id: r.id, factor: 1 });
+    }
+  }
+  if (baseIds.size > 0) {
+    const baseQ = await sb
+      .from("productos")
+      .select("id, stock_actual, costo_promedio, nombre, sku, controla_stock")
+      .eq("empresa_id", params.empresaId)
+      .in("id", [...baseIds]);
+    if (baseQ.error) throw new Error(baseQ.error.message);
+    for (const r of (baseQ.data ?? []) as unknown as typeof prodRows) {
+      stockMap.set(r.id, {
+        stock: Number(r.stock_actual),
+        costo: Number(r.costo_promedio),
+        nombre: r.nombre,
+        sku: r.sku,
+        controlaStock: r.controla_stock !== false,
+      });
+    }
+    for (const b of baseIds) {
+      if (!stockMap.has(b)) throw new Error("El producto base de una presentación no existe en esta empresa.");
+    }
+  }
+  const needByTarget = new Map<string, number>();
+  for (const [pid, q] of qtyByProduct) {
+    const d = destino.get(pid)!;
+    needByTarget.set(d.id, (needByTarget.get(d.id) ?? 0) + q * d.factor);
+  }
+
   const esHistorico = params.esHistorico === true;
 
   // 3) Validar stock SOLO para productos que controlan stock (Reventa).
   //    Las ventas históricas (anteriores al corte) NO descuentan stock en vivo
   //    (ya reflejado en el saldo inicial), por lo que tampoco se valida stock.
   if (!esHistorico) {
-    for (const [pid, need] of qtyByProduct) {
+    for (const [pid, need] of needByTarget) {
       const p = stockMap.get(pid)!;
       if (!p.controlaStock) continue;
       if (p.stock < need) {
@@ -245,15 +286,17 @@ export async function createVentaTransaccionalPg(
     //    Venta histórica: NO descuenta stock en vivo (ya está en el saldo inicial)
     //    y el movimiento usa el costo MANUAL ingresado (no el costo actual).
     for (const line of items) {
-      const p = stockMap.get(line.producto_id)!;
+      const d = destino.get(line.producto_id)!;
+      const p = stockMap.get(d.id)!;
       if (!p.controlaStock) continue;
+      const cantBase = line.cantidad * d.factor;
 
       if (!esHistorico) {
-        const nuevoStock = p.stock - line.cantidad;
+        const nuevoStock = p.stock - cantBase;
         const upd = await sb
           .from("productos")
           .update({ stock_actual: nuevoStock })
-          .eq("id", line.producto_id)
+          .eq("id", d.id)
           .eq("empresa_id", params.empresaId);
         if (upd.error) throw new Error(upd.error.message);
         p.stock = nuevoStock;
@@ -263,11 +306,11 @@ export async function createVentaTransaccionalPg(
 
       const mov = await sb.from("movimientos_inventario").insert({
         empresa_id: params.empresaId,
-        producto_id: line.producto_id,
-        producto_nombre: line.producto_nombre,
-        producto_sku: line.sku,
+        producto_id: d.id,
+        producto_nombre: d.id === line.producto_id ? line.producto_nombre : p.nombre,
+        producto_sku: d.id === line.producto_id ? line.sku : p.sku,
         tipo: "SALIDA",
-        cantidad: line.cantidad,
+        cantidad: cantBase,
         costo_unitario: costoMov,
         origen: "venta",
         referencia: numeroControl,

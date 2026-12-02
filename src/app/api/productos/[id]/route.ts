@@ -11,7 +11,7 @@ const PRODUCTO_COLS =
   "codigo_barras, codigo_interno, codigo_barras_interno, imagen_path, imagen_url, " +
   "categoria_principal_id, ubicacion_principal_id, proveedor_principal_id, " +
   "es_vendible, es_insumo, controla_stock, valorizado, unidad_compra, unidad_receta, " +
-  "factor_compra_receta, tiempo_prep_minutos, descripcion";
+  "factor_compra_receta, tiempo_prep_minutos, descripcion, producto_base_id, unidades_por_base";
 
 function toNumber(v: unknown): unknown {
   return typeof v === "string" ? Number(v) : v;
@@ -61,7 +61,18 @@ export async function GET(
       .maybeSingle();
     if (error) throw new Error(error.message);
     if (!data) return NextResponse.json(errorResponse(API_ERRORS.NOT_FOUND), { status: 404 });
-    return NextResponse.json(successResponse({ producto: rowToApi(data as unknown as Record<string, unknown>) }));
+    const out = rowToApi(data as unknown as Record<string, unknown>);
+    const baseId = out.producto_base_id as string | null | undefined;
+    if (baseId) {
+      const { data: b } = await ctx.supabase
+        .from("productos")
+        .select("sku")
+        .eq("empresa_id", ctx.auth.empresa_id)
+        .eq("id", baseId)
+        .maybeSingle();
+      out.producto_base_sku = (b as { sku?: string } | null)?.sku ?? null;
+    }
+    return NextResponse.json(successResponse({ producto: out }));
   } catch (err) {
     console.error("[/api/productos/[id] GET]", err instanceof Error ? err.message : err);
     return NextResponse.json(errorResponse("No se pudo cargar el producto."), { status: 500 });
@@ -170,6 +181,30 @@ export async function PATCH(
       patch.tiempo_prep_minutos = Math.floor(body.tiempo_prep_minutos);
     if (body.descripcion !== undefined)
       patch.descripcion = body.descripcion == null ? null : String(body.descripcion).trim() || null;
+    if (typeof body.unidades_por_base === "number" && body.unidades_por_base > 0)
+      patch.unidades_por_base = body.unidades_por_base;
+    if (body.producto_base_sku !== undefined) {
+      const skuBase = normalizeUpperText(body.producto_base_sku);
+      if (!skuBase) {
+        patch.producto_base_id = null;
+        patch.unidades_por_base = 1;
+      } else {
+        const { data: base, error: errBase } = await sb
+          .from("productos")
+          .select("id, producto_base_id")
+          .eq("empresa_id", empresaId)
+          .eq("sku", skuBase)
+          .maybeSingle();
+        if (errBase) throw new Error(errBase.message);
+        const b = base as { id: string; producto_base_id: string | null } | null;
+        if (!b) return NextResponse.json(errorResponse("No existe un producto base con ese SKU."), { status: 400 });
+        if (b.id === id) return NextResponse.json(errorResponse("Un producto no puede ser base de sí mismo."), { status: 400 });
+        if (b.producto_base_id) {
+          return NextResponse.json(errorResponse("El producto base elegido ya es una presentación de otro producto."), { status: 400 });
+        }
+        patch.producto_base_id = b.id;
+      }
+    }
 
     if (Object.keys(patch).length === 0) {
       const { data: existing, error: errGet } = await sb

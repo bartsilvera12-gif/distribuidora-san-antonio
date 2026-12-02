@@ -79,6 +79,8 @@ export default function EditarProductoPage() {
   const [unidadCompra, setUnidadCompra] = useState("");
   const [unidadReceta, setUnidadReceta] = useState("");
   const [factorCompraReceta, setFactorCompraReceta] = useState("1");
+  const [productoBaseSku, setProductoBaseSku] = useState("");
+  const [unidadesPorBase, setUnidadesPorBase] = useState("1");
   const [tiempoPrepMinutos, setTiempoPrepMinutos] = useState("0");
 
   useEffect(() => {
@@ -179,6 +181,8 @@ export default function EditarProductoPage() {
       setUnidadCompra(p.unidad_compra ?? "");
       setUnidadReceta(p.unidad_receta ?? "");
       setFactorCompraReceta(String(p.factor_compra_receta ?? 1));
+      setProductoBaseSku(p.producto_base_sku ?? "");
+      setUnidadesPorBase(String(p.unidades_por_base ?? 1));
       setTiempoPrepMinutos(String(p.tiempo_prep_minutos ?? 0));
       // Inferir tipo gastro a partir de los flags
       if (esIns) setTipoGastro("materia");
@@ -350,6 +354,8 @@ export default function EditarProductoPage() {
         factor_compra_receta: Math.max(parseFloat(factorCompraReceta) || 1, 0.0001),
         tiempo_prep_minutos: Math.max(parseInt(tiempoPrepMinutos) || 0, 0),
         descripcion: descripcion.trim() || null,
+        producto_base_sku: productoBaseSku.trim() || null,
+        unidades_por_base: Math.max(parseFloat(unidadesPorBase) || 1, 0.0001),
         codigo_barras: codigoBarras || null,
         // codigo_interno se OMITE del payload a propósito: el PATCH no lo toca,
         // preservando el valor existente en productos ya creados (compatibilidad).
@@ -722,6 +728,27 @@ export default function EditarProductoPage() {
                     min="0.0001"
                     value={factorCompraReceta}
                     onChange={(e) => setFactorCompraReceta(e.target.value)}
+                    className={inputClass}
+                  />
+                </div>
+                <div>
+                  <label className={labelClass}>SKU del producto base (presentación)</label>
+                  <input
+                    type="text"
+                    value={productoBaseSku}
+                    onChange={(e) => setProductoBaseSku(e.target.value)}
+                    placeholder='Ej: SKU de la lata'
+                    className={inputClass}
+                  />
+                </div>
+                <div>
+                  <label className={labelClass}>Unidades del base por presentación</label>
+                  <input
+                    type="number"
+                    step="0.0001"
+                    min="0.0001"
+                    value={unidadesPorBase}
+                    onChange={(e) => setUnidadesPorBase(e.target.value)}
                     className={inputClass}
                   />
                 </div>
