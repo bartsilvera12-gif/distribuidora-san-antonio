@@ -676,6 +676,39 @@ export default function EditarProductoPage() {
               </p>
             </div>
 
+            {/* Presentaciones: descuenta el stock de un producto base */}
+            <div className="mt-5 pt-4 border-t border-gray-100">
+              <p className="text-xs uppercase tracking-wide font-semibold text-gray-500 mb-3">
+                Presentación (stock compartido)
+              </p>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                  <label className={labelClass}>SKU del producto base (presentación)</label>
+                  <input
+                    type="text"
+                    value={productoBaseSku}
+                    onChange={(e) => setProductoBaseSku(e.target.value)}
+                    placeholder="Ej: SKU de la lata"
+                    className={inputClass}
+                  />
+                </div>
+                <div>
+                  <label className={labelClass}>Unidades del base por presentación</label>
+                  <input
+                    type="number"
+                    step="0.0001"
+                    min="0.0001"
+                    value={unidadesPorBase}
+                    onChange={(e) => setUnidadesPorBase(e.target.value)}
+                    className={inputClass}
+                  />
+                </div>
+              </div>
+              <p className="mt-1 text-xs text-gray-400">
+                Ej: un pack x6 apunta al SKU de la lata con 6 unidades; al vender el pack se descuentan 6 latas.
+              </p>
+            </div>
+
             {/* Configuración gastronómica — oculta (no relevante en UX simplificada) */}
             <div className="hidden mt-5 pt-4 border-t border-gray-100">
               <p className="text-xs uppercase tracking-wide font-semibold text-gray-500 mb-3">
@@ -728,27 +761,6 @@ export default function EditarProductoPage() {
                     min="0.0001"
                     value={factorCompraReceta}
                     onChange={(e) => setFactorCompraReceta(e.target.value)}
-                    className={inputClass}
-                  />
-                </div>
-                <div>
-                  <label className={labelClass}>SKU del producto base (presentación)</label>
-                  <input
-                    type="text"
-                    value={productoBaseSku}
-                    onChange={(e) => setProductoBaseSku(e.target.value)}
-                    placeholder='Ej: SKU de la lata'
-                    className={inputClass}
-                  />
-                </div>
-                <div>
-                  <label className={labelClass}>Unidades del base por presentación</label>
-                  <input
-                    type="number"
-                    step="0.0001"
-                    min="0.0001"
-                    value={unidadesPorBase}
-                    onChange={(e) => setUnidadesPorBase(e.target.value)}
                     className={inputClass}
                   />
                 </div>
