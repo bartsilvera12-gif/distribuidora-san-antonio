@@ -38,6 +38,8 @@ export interface CompraRow {
   tipo_pago: string;
   plazo_dias: number | null;
   nro_timbrado: string;
+  numero_factura: string | null;
+  fecha_factura: string | null;
   numero_control: string;
   estado: string;
   fecha: string;
@@ -56,7 +58,7 @@ const COLS = `
   id, empresa_id, proveedor_id, proveedor_nombre, producto_id, producto_nombre,
   cantidad, moneda, tipo_cambio, costo_unitario_original, costo_unitario,
   iva_tipo, subtotal, monto_iva, total, precio_venta, margen_venta,
-  tipo_pago, plazo_dias, nro_timbrado, numero_control, estado, fecha,
+  tipo_pago, plazo_dias, nro_timbrado, numero_factura, fecha_factura::text AS fecha_factura, numero_control, estado, fecha,
   created_at, updated_at, created_by, usuario_nombre,
   factura_bucket, factura_path, factura_nombre_original, factura_mime_type
 `;
@@ -80,6 +82,8 @@ export interface InsertCompraInput {
   tipo_pago: string;
   plazo_dias: number | null;
   nro_timbrado: string;
+  numero_factura?: string | null;
+  fecha_factura?: string | null;
   created_by: string | null;
   usuario_nombre: string | null;
   fecha?: string | null;
@@ -315,6 +319,8 @@ export interface InsertCompraMultiInput {
   tipo_pago: string;
   plazo_dias: number | null;
   nro_timbrado: string;
+  numero_factura?: string | null;
+  fecha_factura?: string | null;
   created_by: string | null;
   usuario_nombre: string | null;
   /** Fecha de la compra (ISO). Si se omite, la BD usa now(). */
@@ -381,13 +387,13 @@ export async function insertCompraMultiConImpacto(
          cantidad, moneda, tipo_cambio, costo_unitario_original, costo_unitario,
          iva_tipo, subtotal, monto_iva, total, precio_venta, margen_venta,
          tipo_pago, plazo_dias, nro_timbrado, numero_control, estado, fecha,
-         created_by, usuario_nombre, es_historico
+         created_by, usuario_nombre, es_historico, numero_factura, fecha_factura
        ) VALUES (
          $1::uuid, $2::uuid, $3, $4::uuid, $5,
          $6::numeric, $7, $8::numeric, $9::numeric, $10::numeric,
          $11, $12::numeric, $13::numeric, $14::numeric, $15::numeric, $16::numeric,
          $17, $18::integer, $19, $20, 'registrada', COALESCE($23::timestamptz, now()),
-         $21::uuid, $22, $24::boolean
+         $21::uuid, $22, $24::boolean, $25, $26::date
        )
        RETURNING ${COLS}`,
       [
@@ -415,6 +421,8 @@ export async function insertCompraMultiConImpacto(
         d.usuario_nombre,
         fechaParam,
         esHistorico,
+        d.numero_factura && d.numero_factura.trim() ? d.numero_factura.trim() : null,
+        d.fecha_factura && d.fecha_factura.trim() ? d.fecha_factura.trim() : null,
       ]
     );
     const compra = compraRows[0];
@@ -549,6 +557,8 @@ export async function insertCompraConImpacto(
     tipo_pago: d.tipo_pago,
     plazo_dias: d.plazo_dias,
     nro_timbrado: d.nro_timbrado,
+    numero_factura: d.numero_factura ?? null,
+    fecha_factura: d.fecha_factura ?? null,
     created_by: d.created_by,
     usuario_nombre: d.usuario_nombre,
     fecha: d.fecha ?? null,

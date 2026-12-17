@@ -117,6 +117,9 @@ export async function POST(request: NextRequest) {
         plazo_dias: body.plazo_dias != null && String(body.plazo_dias).trim() !== ""
           ? parseInt(String(body.plazo_dias), 10) || null : null,
         nro_timbrado: String(body.nro_timbrado).trim().toUpperCase(),
+        numero_factura: req("numero_factura") ? String(body.numero_factura).trim() : null,
+        fecha_factura: req("fecha_factura") && /^\d{4}-\d{2}-\d{2}$/.test(String(body.fecha_factura).trim())
+          ? String(body.fecha_factura).trim() : null,
         created_by: ctx.auth.usuarioCatalogId ?? null,
         usuario_nombre: ctx.auth.usuarioNombre ?? ctx.auth.user?.email ?? null,
         fecha: fechaCompra,

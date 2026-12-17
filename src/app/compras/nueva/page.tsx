@@ -74,6 +74,8 @@ export default function NuevaCompraPage() {
   const [header, setHeader] = useState({
     proveedor_id: "",
     nro_timbrado: "",
+    numero_factura: "",
+    fecha_factura: "",
     fecha: hoyYmdLocal(),
     moneda: "PYG" as Moneda,
     tipo_cambio: "",
@@ -250,6 +252,8 @@ export default function NuevaCompraPage() {
         tipo_pago: header.tipo_pago,
         plazo_dias: header.tipo_pago === "credito" && header.plazo_dias ? parseInt(header.plazo_dias) : undefined,
         nro_timbrado: header.nro_timbrado.trim().toUpperCase(),
+        numero_factura: header.numero_factura.trim() || undefined,
+        fecha_factura: header.fecha_factura || undefined,
         fecha: header.fecha || undefined,
         items,
       });
@@ -369,7 +373,26 @@ export default function NuevaCompraPage() {
                   type="text"
                   value={header.nro_timbrado}
                   onChange={(e) => setHeader((p) => ({ ...p, nro_timbrado: e.target.value }))}
-                  placeholder="Ej: 001-001-0000001"
+                  placeholder="Ej: 12345678"
+                  className={inputClass}
+                />
+              </div>
+              <div>
+                <label className={labelClass}>N° de factura</label>
+                <input
+                  type="text"
+                  value={header.numero_factura}
+                  onChange={(e) => setHeader((p) => ({ ...p, numero_factura: e.target.value }))}
+                  placeholder="Ej: 001-001-0000283"
+                  className={inputClass}
+                />
+              </div>
+              <div>
+                <label className={labelClass}>Fecha de factura</label>
+                <input
+                  type="date"
+                  value={header.fecha_factura}
+                  onChange={(e) => setHeader((p) => ({ ...p, fecha_factura: e.target.value }))}
                   className={inputClass}
                 />
               </div>

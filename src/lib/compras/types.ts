@@ -45,6 +45,9 @@ export interface Compra {
   plazo_dias?: number;           // solo si tipo_pago === "credito"
 
   nro_timbrado: string;
+  /** N° de factura del proveedor (ej. 001-001-0000283) y su fecha (YYYY-MM-DD). */
+  numero_factura?: string | null;
+  fecha_factura?: string | null;
 
   fecha: string;                 // ISO string, generado automáticamente
 

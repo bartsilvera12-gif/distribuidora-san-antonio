@@ -71,7 +71,8 @@ export default function ComprasPage() {
       texto === "" ||
       c.proveedor_nombre.toLowerCase().includes(texto) ||
       c.producto_nombre.toLowerCase().includes(texto) ||
-      c.numero_control.toLowerCase().includes(texto);
+      c.numero_control.toLowerCase().includes(texto) ||
+      (c.numero_factura ?? "").toLowerCase().includes(texto);
     const coincideTipoPago = filtroTipoPago === "" || c.tipo_pago === filtroTipoPago;
     const fechaCompra = c.fecha.slice(0, 10); // YYYY-MM-DD
     const coincideDesde = desde === "" || fechaCompra >= desde;
@@ -242,7 +243,18 @@ export default function ComprasPage() {
                 filtradas.map((c) => (
                   <tr key={c.id} className="border-b border-slate-200 last:border-0 hover:bg-[#4FAEB2]/[0.04] transition-colors">
                     <td className="py-4 pr-4 font-mono text-xs text-gray-500">
-                      {c.numero_control}
+                      {c.numero_factura ? (
+                        <>
+                          <div className="text-gray-800 font-medium">{c.numero_factura}</div>
+                          {c.nro_timbrado ? <div>Timbrado {c.nro_timbrado}</div> : null}
+                          <div>{c.numero_control}</div>
+                        </>
+                      ) : (
+                        <>
+                          <div>{c.numero_control}</div>
+                          {c.nro_timbrado ? <div>Timbrado {c.nro_timbrado}</div> : null}
+                        </>
+                      )}
                     </td>
                     <td className="py-4 pr-4 font-medium text-gray-800">
                       {c.proveedor_nombre}

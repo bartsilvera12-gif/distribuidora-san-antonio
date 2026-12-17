@@ -163,6 +163,8 @@ export default function CompraDetallePage() {
             }
           />
           <DatoItem label="Moneda" value={esUSD ? `USD (TC ${compra.tipo_cambio.toLocaleString("es-PY")})` : "Guaraníes"} />
+          <DatoItem label="N° de factura" value={compra.numero_factura || "—"} />
+          <DatoItem label="Fecha de factura" value={compra.fecha_factura ? compra.fecha_factura.split("-").reverse().join("/") : "—"} />
           <DatoItem label="Timbrado" value={compra.nro_timbrado || "—"} />
           <DatoItem label="Líneas" value={String(items.length > 0 ? items.length : 1)} />
         </div>
