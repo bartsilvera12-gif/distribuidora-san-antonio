@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
+import Link from "next/link";
 import PageHeader from "@/components/ui/PageHeader";
 import Badge from "@/components/ui/Badge";
 import { getCompraDetalle, getFacturaSignedUrl } from "@/lib/compras/storage";
@@ -93,7 +94,7 @@ export default function CompraDetallePage() {
     );
   }
 
-  const { compra, items, movimientos } = data;
+  const { compra, items, movimientos, historial } = data;
   const esUSD = compra.moneda === "USD";
   // Líneas a mostrar: multiproducto (compras_items) o, si no hay, la línea inline legacy.
   const lineas =
@@ -122,7 +123,14 @@ export default function CompraDetallePage() {
         backHref="/compras"
         backLabel="Compras"
         actions={
-          compra.factura_path ? (
+          <div className="flex flex-wrap items-center gap-2">
+          <Link
+            href={`/compras/${id}/editar`}
+            className="inline-flex items-center gap-1.5 text-sm font-medium text-white bg-[#0EA5E9] hover:bg-[#0284C7] px-4 py-2.5 rounded-lg transition-colors"
+          >
+            Editar compra
+          </Link>
+          {compra.factura_path ? (
             <button
               type="button"
               onClick={verFactura}
@@ -135,7 +143,8 @@ export default function CompraDetallePage() {
               </svg>
               {abriendoFactura ? "Abriendo…" : "Ver factura"}
             </button>
-          ) : undefined
+          ) : null}
+          </div>
         }
       />
 
@@ -282,6 +291,34 @@ export default function CompraDetallePage() {
               </tbody>
             </table>
           </div>
+        )}
+      </div>
+
+      {/* Historial de modificaciones */}
+      <div className="bg-white border border-slate-200 rounded-xl shadow-sm p-6 max-w-5xl">
+        <h2 className="text-base font-semibold text-slate-800 mb-4">Historial de modificaciones</h2>
+        {historial.length === 0 ? (
+          <p className="text-sm text-slate-400">Esta compra no fue modificada.</p>
+        ) : (
+          <ul className="space-y-3">
+            {historial.map((h) => (
+              <li key={h.id} className="border border-slate-100 rounded-lg p-3 text-sm text-slate-700">
+                <p className="font-medium text-slate-800">
+                  {formatFecha(h.fecha)} · {h.usuario_nombre ?? "Usuario"}
+                  {h.motivo ? <span className="font-normal text-slate-500"> — {h.motivo}</span> : null}
+                </p>
+                <p className="mt-1 text-xs text-slate-500">
+                  Total: {formatGs(h.anterior.total ?? 0)} → {formatGs(h.nuevo.total ?? 0)}
+                  {h.anterior.proveedor_nombre !== h.nuevo.proveedor_nombre
+                    ? ` · Proveedor: ${h.anterior.proveedor_nombre} → ${h.nuevo.proveedor_nombre}`
+                    : ""}
+                </p>
+                <p className="mt-1 text-xs text-slate-500">
+                  Antes: {(h.anterior.items ?? []).map((i) => `${i.producto_nombre} ×${i.cantidad} a ${formatGs(i.costo_unitario)}`).join("; ")}
+                </p>
+              </li>
+            ))}
+          </ul>
         )}
       </div>
     </div>

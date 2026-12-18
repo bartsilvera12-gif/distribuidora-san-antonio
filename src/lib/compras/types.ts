@@ -93,10 +93,21 @@ export interface MovimientoCompra {
   fecha: string;
 }
 
+/** Modificación registrada de una compra (compras_historial). */
+export interface CompraHistorialEntry {
+  id: string;
+  usuario_nombre: string | null;
+  motivo: string | null;
+  fecha: string;
+  anterior: { total?: number; proveedor_nombre?: string; items?: { producto_nombre: string; cantidad: number; costo_unitario: number }[] };
+  nuevo: { total?: number; proveedor_nombre?: string; items?: { producto_nombre: string; cantidad: number; costo_unitario: number }[] };
+}
+
 export interface CompraDetalle {
   compra: Compra;
   items: CompraItemDetalle[];
   movimientos: MovimientoCompra[];
+  historial: CompraHistorialEntry[];
 }
 
 // ── Resumen / mini-dashboard de compras ──────────────────────────────────────

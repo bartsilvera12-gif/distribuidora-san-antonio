@@ -539,6 +539,334 @@ export async function insertCompraMultiConImpacto(
   }
 }
 
+// ── Edición de una compra ya registrada ──────────────────────────────────────
+
+export interface UpdateCompraInput {
+  proveedor_id: string;
+  nro_timbrado: string;
+  numero_factura: string | null;
+  fecha_factura: string | null;
+  tipo_pago: string;
+  plazo_dias: number | null;
+  /** Nueva fecha de la compra (ISO) o null para mantener la actual. */
+  fecha: string | null;
+  /** Si se cambia la fecha: si la nueva fecha cae como histórica. */
+  es_historico_nuevo: boolean | null;
+  motivo: string | null;
+  usuario_id: string | null;
+  usuario_nombre: string | null;
+  items: CompraItemInput[];
+}
+
+export interface UpdateCompraResult {
+  compra: CompraRow;
+  warning: string | null;
+}
+
+function errValidacion(msg: string): Error {
+  return Object.assign(new Error(msg), { code: "VALIDACION" });
+}
+
+export interface CompraHistorialRow {
+  id: string;
+  usuario_nombre: string | null;
+  motivo: string | null;
+  datos_anteriores: unknown;
+  datos_nuevos: unknown;
+  created_at: string;
+}
+
+export async function listHistorialCompra(
+  schemaRaw: string,
+  empresaId: string,
+  compraId: string
+): Promise<CompraHistorialRow[]> {
+  const schema = assertAllowedChatDataSchema(schemaRaw);
+  const t = quoteSchemaTable(schema, "compras_historial");
+  const { rows } = await pool().query<CompraHistorialRow>(
+    `SELECT id, usuario_nombre, motivo, datos_anteriores, datos_nuevos, created_at
+       FROM ${t}
+      WHERE compra_id = $1::uuid AND empresa_id = $2::uuid
+      ORDER BY created_at DESC`,
+    [compraId, empresaId]
+  );
+  return rows;
+}
+
+/**
+ * Edita una compra registrada en UNA transacción, sin recrear la cabecera:
+ *  - revierte el efecto de las líneas originales en stock/costo promedio y aplica
+ *    el de las nuevas (diferencias), sobre el producto base si es un pack;
+ *  - actualiza los movimientos ENTRADA existentes (no duplica);
+ *  - rechaza cambios que dejarían stock negativo (mercadería ya vendida);
+ *  - guarda en compras_historial los datos anteriores y nuevos.
+ * Las compras históricas (es_historico) no tocan stock/costo.
+ */
+export async function updateCompraConImpacto(
+  schemaRaw: string,
+  empresaId: string,
+  compraId: string,
+  d: UpdateCompraInput
+): Promise<UpdateCompraResult> {
+  const schema = assertAllowedChatDataSchema(schemaRaw);
+  const tC = quoteSchemaTable(schema, "compras");
+  const tCI = quoteSchemaTable(schema, "compras_items");
+  const tM = quoteSchemaTable(schema, "movimientos_inventario");
+  const tP = quoteSchemaTable(schema, "productos");
+  const tPr = quoteSchemaTable(schema, "proveedores");
+  const tH = quoteSchemaTable(schema, "compras_historial");
+
+  if (!d.items.length) throw errValidacion("La compra debe tener al menos una línea.");
+
+  const client = await pool().connect();
+  try {
+    await client.query("BEGIN");
+
+    const { rows: cr } = await client.query<CompraRow & { es_historico: boolean }>(
+      `SELECT ${COLS}, es_historico FROM ${tC}
+        WHERE id = $1::uuid AND empresa_id = $2::uuid FOR UPDATE`,
+      [compraId, empresaId]
+    );
+    const actual = cr[0];
+    if (!actual) throw errValidacion("No se encontró la compra.");
+    if (actual.estado && actual.estado !== "registrada") {
+      throw errValidacion(`La compra está en estado "${actual.estado}" y no se puede editar.`);
+    }
+    const esHistorico = actual.es_historico === true;
+    if (d.es_historico_nuevo !== null && d.es_historico_nuevo !== esHistorico) {
+      throw errValidacion(
+        "No se puede mover la compra entre fechas históricas y actuales: afectaría el stock. Mantené la fecha dentro del mismo período."
+      );
+    }
+
+    const { rows: provRows } = await client.query<{ nombre: string }>(
+      `SELECT nombre FROM ${tPr} WHERE id = $1::uuid AND empresa_id = $2::uuid`,
+      [d.proveedor_id, empresaId]
+    );
+    if (!provRows[0]) throw errValidacion("Proveedor inválido.");
+    const proveedorNombre = provRows[0].nombre;
+
+    // Líneas originales (o la línea inline si es una compra legacy)
+    const { rows: oldRows } = await client.query<CompraItemRow>(
+      `SELECT id, compra_id, producto_id, producto_nombre, sku, cantidad, costo_unitario,
+              iva_tipo, subtotal, monto_iva, total_linea
+         FROM ${tCI} WHERE compra_id = $1::uuid AND empresa_id = $2::uuid ORDER BY created_at ASC`,
+      [compraId, empresaId]
+    );
+    const oldItems: CompraItemInput[] = oldRows.length > 0
+      ? oldRows.map((r) => ({
+          producto_id: r.producto_id, producto_nombre: r.producto_nombre, sku: r.sku ?? "",
+          cantidad: Number(r.cantidad), costo_unitario: Number(r.costo_unitario),
+          costo_unitario_original: Number(r.costo_unitario),
+          iva_tipo: r.iva_tipo, subtotal: Number(r.subtotal),
+          monto_iva: Number(r.monto_iva), total_linea: Number(r.total_linea),
+        }))
+      : [{
+          producto_id: actual.producto_id, producto_nombre: actual.producto_nombre, sku: "",
+          cantidad: Number(actual.cantidad), costo_unitario: Number(actual.costo_unitario),
+          costo_unitario_original: Number(actual.costo_unitario_original),
+          iva_tipo: actual.iva_tipo, subtotal: Number(actual.subtotal),
+          monto_iva: Number(actual.monto_iva), total_linea: Number(actual.total),
+        }];
+
+    // Presentaciones: producto de stock + cantidad/costo equivalentes en unidades base
+    type Stk = { id: string; nombre: string; sku: string; qty: number; valor: number };
+    async function agrupar(items: CompraItemInput[]): Promise<Map<string, Stk>> {
+      const m = new Map<string, Stk>();
+      for (const it of items) {
+        const { rows } = await client.query<{
+          producto_base_id: string | null; unidades_por_base: string | number | null;
+          base_nombre: string | null; base_sku: string | null;
+        }>(
+          `SELECT p.producto_base_id, p.unidades_por_base, b.nombre AS base_nombre, b.sku AS base_sku
+             FROM ${tP} p LEFT JOIN ${tP} b ON b.id = p.producto_base_id
+            WHERE p.id = $1::uuid AND p.empresa_id = $2::uuid`,
+          [it.producto_id, empresaId]
+        );
+        if (!rows[0]) throw errValidacion(`Producto inválido: ${it.producto_nombre}.`);
+        const factor = Number(rows[0].unidades_por_base ?? 1);
+        const baseId = rows[0].producto_base_id;
+        const esPres = !!baseId && factor > 0;
+        const id = esPres ? (baseId as string) : it.producto_id;
+        const qty = esPres ? it.cantidad * factor : it.cantidad;
+        const costo = esPres ? it.costo_unitario / factor : it.costo_unitario;
+        const prev = m.get(id);
+        if (prev) { prev.qty += qty; prev.valor += qty * costo; }
+        else {
+          m.set(id, {
+            id,
+            nombre: esPres ? (rows[0].base_nombre ?? it.producto_nombre) : it.producto_nombre,
+            sku: esPres ? (rows[0].base_sku ?? it.sku) : it.sku,
+            qty, valor: qty * costo,
+          });
+        }
+      }
+      return m;
+    }
+    const oldAgg = await agrupar(oldItems);
+    const newAgg = await agrupar(d.items);
+
+    // Fecha final de la compra
+    const fechaParam = d.fecha && d.fecha.trim() ? d.fecha : null;
+
+    // Impacto en stock/costo (solo compras no históricas)
+    let warning: string | null = null;
+    if (!esHistorico) {
+      const ids = Array.from(new Set([...oldAgg.keys(), ...newAgg.keys()])).sort();
+      for (const pid of ids) {
+        const { rows: pr } = await client.query<{ nombre: string; stock_actual: string | number; costo_promedio: string | number }>(
+          `SELECT nombre, stock_actual, costo_promedio FROM ${tP}
+            WHERE id = $1::uuid AND empresa_id = $2::uuid FOR UPDATE`,
+          [pid, empresaId]
+        );
+        if (!pr[0]) continue;
+        const stock = Number(pr[0].stock_actual);
+        const costo = Number(pr[0].costo_promedio);
+        const o = oldAgg.get(pid);
+        const n = newAgg.get(pid);
+        const oldQ = o?.qty ?? 0;
+        const oldV = o?.valor ?? 0;
+        const newQ = n?.qty ?? 0;
+        const newV = n?.valor ?? 0;
+        if (Math.abs(oldQ - newQ) < 1e-9 && Math.abs(oldV - newV) < 1e-6) continue;
+
+        const stockFinal = stock - oldQ + newQ;
+        if (stockFinal < 0) {
+          throw errValidacion(
+            `No se puede aplicar el cambio en "${pr[0].nombre}": parte de la mercadería de esta compra ya se vendió ` +
+            `(stock actual ${stock}, la compra aportaba ${oldQ} y quedaría ${newQ}). Stock resultante: ${stockFinal}.`
+          );
+        }
+
+        // Revertir el aporte original al costo promedio
+        const stockR = stock - oldQ;
+        let costoR = costo;
+        if (oldQ > 0 && stockR > 0 && stock > 0) {
+          costoR = Math.max(0, (stock * costo - oldV) / stockR);
+        }
+        const { nuevoStock, nuevoCosto } = calcularCostoPromedioPonderado(
+          stockR, costoR, newQ, newQ > 0 ? newV / newQ : 0
+        );
+        await client.query(
+          `UPDATE ${tP} SET stock_actual = $1::numeric, costo_promedio = $2::numeric, updated_at = now()
+            WHERE id = $3::uuid AND empresa_id = $4::uuid`,
+          [nuevoStock, nuevoCosto, pid, empresaId]
+        );
+
+        const { rows: vend } = await client.query<{ n: number }>(
+          `SELECT count(*)::int AS n FROM ${tM}
+            WHERE empresa_id = $1::uuid AND producto_id = $2::uuid AND tipo <> 'ENTRADA'
+              AND fecha >= $3::timestamptz`,
+          [empresaId, pid, actual.fecha]
+        );
+        if ((vend[0]?.n ?? 0) > 0) {
+          warning =
+            "Algunos productos ya tuvieron ventas/salidas posteriores a esta compra: el costo promedio se recalculó sobre el stock actual.";
+        }
+      }
+    }
+
+    // Cabecera (misma fila, no se recrea)
+    const first = d.items[0];
+    const subtotal = d.items.reduce((s, it) => s + it.subtotal, 0);
+    const montoIva = d.items.reduce((s, it) => s + it.monto_iva, 0);
+    const total = d.items.reduce((s, it) => s + it.total_linea, 0);
+    const tc = Number(actual.tipo_cambio) || 1;
+    const { rows: upd } = await client.query<CompraRow>(
+      `UPDATE ${tC} SET
+          proveedor_id = $3::uuid, proveedor_nombre = $4, producto_id = $5::uuid, producto_nombre = $6,
+          cantidad = $7::numeric, costo_unitario = $8::numeric, costo_unitario_original = $9::numeric,
+          iva_tipo = $10, subtotal = $11::numeric, monto_iva = $12::numeric, total = $13::numeric,
+          tipo_pago = $14, plazo_dias = $15::integer, nro_timbrado = $16,
+          numero_factura = $17, fecha_factura = $18::date,
+          fecha = COALESCE($19::timestamptz, fecha), updated_at = now()
+        WHERE id = $1::uuid AND empresa_id = $2::uuid
+        RETURNING ${COLS}`,
+      [
+        compraId, empresaId, d.proveedor_id, proveedorNombre, first.producto_id, first.producto_nombre,
+        first.cantidad, first.costo_unitario, first.costo_unitario / tc,
+        first.iva_tipo, subtotal, montoIva, total,
+        d.tipo_pago, d.plazo_dias, d.nro_timbrado,
+        d.numero_factura, d.fecha_factura, fechaParam,
+      ]
+    );
+    const compra = upd[0];
+
+    // Líneas: se reemplaza el detalle (la cabecera y su factura adjunta se conservan)
+    await client.query(`DELETE FROM ${tCI} WHERE compra_id = $1::uuid AND empresa_id = $2::uuid`, [compraId, empresaId]);
+    for (const it of d.items) {
+      await client.query(
+        `INSERT INTO ${tCI} (empresa_id, compra_id, producto_id, producto_nombre, sku,
+                             cantidad, costo_unitario, iva_tipo, subtotal, monto_iva, total_linea)
+         VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6::numeric, $7::numeric, $8, $9::numeric, $10::numeric, $11::numeric)`,
+        [empresaId, compraId, it.producto_id, it.producto_nombre, it.sku,
+         it.cantidad, it.costo_unitario, it.iva_tipo, it.subtotal, it.monto_iva, it.total_linea]
+      );
+    }
+
+    // Movimientos ENTRADA: se actualizan los existentes (no se duplican)
+    const { rows: movs } = await client.query<{ id: string; producto_id: string }>(
+      `SELECT id, producto_id FROM ${tM}
+        WHERE empresa_id = $1::uuid AND origen = 'compra' AND referencia = $2
+        ORDER BY created_at ASC FOR UPDATE`,
+      [empresaId, actual.numero_control]
+    );
+    const usados = new Set<string>();
+    for (const m of movs) {
+      const n = newAgg.get(m.producto_id);
+      if (!n || usados.has(m.producto_id)) {
+        await client.query(`DELETE FROM ${tM} WHERE id = $1::uuid`, [m.id]);
+        continue;
+      }
+      usados.add(m.producto_id);
+      await client.query(
+        `UPDATE ${tM} SET cantidad = $2::numeric, costo_unitario = $3::numeric, fecha = $4::timestamptz,
+                updated_at = now() WHERE id = $1::uuid`,
+        [m.id, n.qty, n.qty > 0 ? n.valor / n.qty : 0, compra.fecha]
+      );
+    }
+    for (const [pid, n] of newAgg) {
+      if (usados.has(pid)) continue;
+      await client.query(
+        `INSERT INTO ${tM} (empresa_id, producto_id, producto_nombre, producto_sku, tipo, cantidad,
+                            costo_unitario, origen, referencia, fecha, created_by, usuario_nombre, es_historico)
+         SELECT $1::uuid, $2::uuid, $3, COALESCE(NULLIF($4, ''), p.sku, ''), 'ENTRADA', $5::numeric, $6::numeric,
+                'compra', $7, $8::timestamptz, $9::uuid, $10, $11::boolean
+           FROM ${tP} p WHERE p.id = $2::uuid`,
+        [empresaId, pid, n.nombre, n.sku, n.qty, n.qty > 0 ? n.valor / n.qty : 0,
+         actual.numero_control, compra.fecha, d.usuario_id, d.usuario_nombre, esHistorico]
+      );
+    }
+
+    // Historial: datos anteriores y nuevos
+    const snap = (c: CompraRow, items: CompraItemInput[]) => ({
+      proveedor_id: c.proveedor_id, proveedor_nombre: c.proveedor_nombre,
+      nro_timbrado: c.nro_timbrado, numero_factura: c.numero_factura, fecha_factura: c.fecha_factura,
+      fecha: c.fecha, tipo_pago: c.tipo_pago, plazo_dias: c.plazo_dias,
+      subtotal: Number(c.subtotal), monto_iva: Number(c.monto_iva), total: Number(c.total),
+      items: items.map((i) => ({
+        producto_id: i.producto_id, producto_nombre: i.producto_nombre, cantidad: i.cantidad,
+        costo_unitario: i.costo_unitario, iva_tipo: i.iva_tipo, total_linea: i.total_linea,
+      })),
+    });
+    await client.query(
+      `INSERT INTO ${tH} (empresa_id, compra_id, numero_control, usuario_id, usuario_nombre, motivo,
+                          datos_anteriores, datos_nuevos)
+       VALUES ($1::uuid, $2::uuid, $3, $4::uuid, $5, $6, $7::jsonb, $8::jsonb)`,
+      [empresaId, compraId, actual.numero_control, d.usuario_id, d.usuario_nombre, d.motivo,
+       JSON.stringify(snap(actual, oldItems)), JSON.stringify(snap(compra, d.items))]
+    );
+
+    await client.query("COMMIT");
+    return { compra, warning };
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => null);
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
 /**
  * Compat: compra mono-producto. Delega en la multiproducto con una sola línea.
  * Mantiene la firma original. Nota: ya NO reescribe precio_venta del producto

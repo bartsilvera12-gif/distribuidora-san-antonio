@@ -1,4 +1,38 @@
-import type { Compra, CompraItem, CompraDetalle, ResumenCompras, Moneda, TipoPago } from "./types";
+import type { Compra, CompraItem, CompraDetalle, CompraHistorialEntry, ResumenCompras, Moneda, TipoPago } from "./types";
+
+export interface UpdateCompraInput {
+  proveedor_id: string;
+  nro_timbrado: string;
+  numero_factura?: string;
+  fecha_factura?: string;
+  fecha?: string;
+  tipo_pago: TipoPago;
+  plazo_dias?: number;
+  motivo?: string;
+  items: CompraItem[];
+}
+
+/** Edita una compra registrada (PUT): el server ajusta stock y costo por las diferencias. */
+export async function updateCompra(
+  id: string,
+  datos: UpdateCompraInput
+): Promise<{ success: true; warning?: string | null } | { success: false; error: string }> {
+  try {
+    const r = await fetch(`/api/compras/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(datos),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || !j?.success) {
+      return { success: false, error: (j as { error?: string })?.error ?? `Error ${r.status} al guardar los cambios.` };
+    }
+    return { success: true, warning: (j.data as { warning?: string | null })?.warning ?? null };
+  } catch (e) {
+    return { success: false, error: e instanceof Error ? e.message : "Error de red" };
+  }
+}
 
 interface CompraApiRow {
   id: string; numero_control: string; proveedor_id: string; proveedor_nombre: string;
@@ -227,8 +261,20 @@ export async function getCompraDetalle(id: string): Promise<CompraDetalle | null
     const r = await fetch(`/api/compras/${encodeURIComponent(id)}`, { credentials: "include", cache: "no-store" });
     const j = await r.json().catch(() => ({}));
     if (!r.ok || !j?.success) return null;
-    const d = j.data as { compra: CompraApiRow; items: CompraItemApiRow[]; movimientos: MovimientoApiRow[] };
+    const d = j.data as {
+      compra: CompraApiRow; items: CompraItemApiRow[]; movimientos: MovimientoApiRow[];
+      historial?: { id: string; usuario_nombre: string | null; motivo: string | null; created_at: string;
+        datos_anteriores: CompraHistorialEntry["anterior"]; datos_nuevos: CompraHistorialEntry["nuevo"] }[];
+    };
     return {
+      historial: (d.historial ?? []).map((h) => ({
+        id: h.id,
+        usuario_nombre: h.usuario_nombre,
+        motivo: h.motivo,
+        fecha: h.created_at,
+        anterior: h.datos_anteriores ?? {},
+        nuevo: h.datos_nuevos ?? {},
+      })),
       compra: mapRow(d.compra),
       items: (d.items ?? []).map((i) => ({
         id: i.id,
