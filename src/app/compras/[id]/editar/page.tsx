@@ -94,7 +94,7 @@ export default function EditarCompraPage() {
   const tc = compra && compra.moneda === "USD" ? compra.tipo_cambio : 1;
 
   function calc(l: Linea) {
-    const cant = parseFloat(l.cantidad) || 0;
+    const cant = parseFloat(String(l.cantidad).replace(",", ".")) || 0;
     const costo = (parseFloat(l.costo_input) || 0) * tc;
     const subtotal = cant * costo;
     const iva = subtotal * ivaRate(l.iva_tipo);
@@ -245,7 +245,7 @@ export default function EditarCompraPage() {
                   </div>
                   <div className="md:col-span-2">
                     <label className="block text-xs font-medium text-slate-600 mb-1.5">Cantidad</label>
-                    <input type="number" min={1} step={1} value={l.cantidad} onChange={(e) => setLinea(idx, { cantidad: e.target.value })} className={inputClass} />
+                    <input type="text" inputMode="decimal" placeholder="Ej: 20,5" value={l.cantidad} onChange={(e) => { const v = e.target.value; if (/^\d*[.,]?\d*$/.test(v)) setLinea(idx, { cantidad: v }); }} className={inputClass} />
                   </div>
                   <div className="md:col-span-2">
                     <label className="block text-xs font-medium text-slate-600 mb-1.5">Costo unitario</label>

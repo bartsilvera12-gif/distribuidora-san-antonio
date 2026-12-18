@@ -159,7 +159,7 @@ export default function NuevaCompraPage() {
 
   // ── Cálculos de la línea en construcción ──────────────────────────────────
   const tipoCambioNum = header.moneda === "USD" ? (parseFloat(header.tipo_cambio) || 0) : 1;
-  const cantNum = parseFloat(linea.cantidad) || 0;
+  const cantNum = parseFloat(String(linea.cantidad).replace(",", ".")) || 0;
   const costoInputNum = parseFloat(linea.costo_input) || 0;
   const costoPYG = costoInputNum * tipoCambioNum;
   const lineaSubtotal = cantNum > 0 && costoPYG > 0 ? cantNum * costoPYG : 0;
@@ -531,9 +531,9 @@ export default function NuevaCompraPage() {
                 </div>
                 <div className="md:col-span-2">
                   <label className={labelSmClass}>Cantidad</label>
-                  <input type="number" min={1} step={1} value={linea.cantidad}
-                    onChange={(e) => { setErrorLinea(null); setLinea((p) => ({ ...p, cantidad: e.target.value })); }}
-                    placeholder="Ej: 50" className={inputClass} />
+                  <input type="text" inputMode="decimal" value={linea.cantidad}
+                    onChange={(e) => { const v = e.target.value; if (!/^\d*[.,]?\d*$/.test(v)) return; setErrorLinea(null); setLinea((p) => ({ ...p, cantidad: v })); }}
+                    placeholder="Ej: 50 o 20,5" className={inputClass} />
                 </div>
                 <div className="md:col-span-2">
                   <label className={labelSmClass}>Costo ({header.moneda === "USD" ? "USD" : "Gs."})</label>
