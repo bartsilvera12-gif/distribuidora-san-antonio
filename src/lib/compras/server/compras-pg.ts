@@ -633,11 +633,7 @@ export async function updateCompraConImpacto(
       throw errValidacion(`La compra está en estado "${actual.estado}" y no se puede editar.`);
     }
     const esHistorico = actual.es_historico === true;
-    if (d.es_historico_nuevo !== null && d.es_historico_nuevo !== esHistorico) {
-      throw errValidacion(
-        "No se puede mover la compra entre fechas históricas y actuales: afectaría el stock. Mantené la fecha dentro del mismo período."
-      );
-    }
+    const esHistoricoFinal = d.es_historico_nuevo !== null ? d.es_historico_nuevo : esHistorico;
 
     const { rows: provRows } = await client.query<{ nombre: string }>(
       `SELECT nombre FROM ${tPr} WHERE id = $1::uuid AND empresa_id = $2::uuid`,
@@ -711,7 +707,10 @@ export async function updateCompraConImpacto(
 
     // Impacto en stock/costo (solo compras no históricas)
     let warning: string | null = null;
-    if (!esHistorico) {
+    // Una compra histórica no aportó stock; una actual sí. Si cambia de período se revierte
+    // lo que aportaba (solo si era actual) y se aplica lo nuevo (solo si queda actual).
+    // Si el stock resultante quedara negativo, se rechaza.
+    if (!esHistorico || !esHistoricoFinal) {
       const ids = Array.from(new Set([...oldAgg.keys(), ...newAgg.keys()])).sort();
       for (const pid of ids) {
         const { rows: pr } = await client.query<{ nombre: string; stock_actual: string | number; costo_promedio: string | number }>(
@@ -722,8 +721,8 @@ export async function updateCompraConImpacto(
         if (!pr[0]) continue;
         const stock = Number(pr[0].stock_actual);
         const costo = Number(pr[0].costo_promedio);
-        const o = oldAgg.get(pid);
-        const n = newAgg.get(pid);
+        const o = esHistorico ? undefined : oldAgg.get(pid);
+        const n = esHistoricoFinal ? undefined : newAgg.get(pid);
         const oldQ = o?.qty ?? 0;
         const oldV = o?.valor ?? 0;
         const newQ = n?.qty ?? 0;
@@ -779,7 +778,7 @@ export async function updateCompraConImpacto(
           iva_tipo = $10, subtotal = $11::numeric, monto_iva = $12::numeric, total = $13::numeric,
           tipo_pago = $14, plazo_dias = $15::integer, nro_timbrado = $16,
           numero_factura = $17, fecha_factura = $18::date,
-          fecha = COALESCE($19::timestamptz, fecha), updated_at = now()
+          fecha = COALESCE($19::timestamptz, fecha), es_historico = $20::boolean, updated_at = now()
         WHERE id = $1::uuid AND empresa_id = $2::uuid
         RETURNING ${COLS}`,
       [
@@ -787,7 +786,7 @@ export async function updateCompraConImpacto(
         first.cantidad, first.costo_unitario, first.costo_unitario / tc,
         first.iva_tipo, subtotal, montoIva, total,
         d.tipo_pago, d.plazo_dias, d.nro_timbrado,
-        d.numero_factura, d.fecha_factura, fechaParam,
+        d.numero_factura, d.fecha_factura, fechaParam, esHistoricoFinal,
       ]
     );
     const compra = upd[0];
@@ -821,8 +820,8 @@ export async function updateCompraConImpacto(
       usados.add(m.producto_id);
       await client.query(
         `UPDATE ${tM} SET cantidad = $2::numeric, costo_unitario = $3::numeric, fecha = $4::timestamptz,
-                updated_at = now() WHERE id = $1::uuid`,
-        [m.id, n.qty, n.qty > 0 ? n.valor / n.qty : 0, compra.fecha]
+                es_historico = $5::boolean, updated_at = now() WHERE id = $1::uuid`,
+        [m.id, n.qty, n.qty > 0 ? n.valor / n.qty : 0, compra.fecha, esHistoricoFinal]
       );
     }
     for (const [pid, n] of newAgg) {
@@ -834,7 +833,7 @@ export async function updateCompraConImpacto(
                 'compra', $7, $8::timestamptz, $9::uuid, $10, $11::boolean
            FROM ${tP} p WHERE p.id = $2::uuid`,
         [empresaId, pid, n.nombre, n.sku, n.qty, n.qty > 0 ? n.valor / n.qty : 0,
-         actual.numero_control, compra.fecha, d.usuario_id, d.usuario_nombre, esHistorico]
+         actual.numero_control, compra.fecha, d.usuario_id, d.usuario_nombre, esHistoricoFinal]
       );
     }
 
